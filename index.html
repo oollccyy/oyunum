@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Neon Abyss — Visual Mini Demo</title>
+<style>
+  html,body{height:100%;margin:0;background:#030013;overflow:hidden;font-family:Arial,Helvetica,sans-serif}
+  #game {width:100vw;height:100vh;display:block}
+  #ui {position:fixed;left:18px;top:12px;color:#00fff6;text-shadow:0 0 14px rgba(0,255,246,0.35);font-weight:bold;z-index:4}
+  #hint {position:fixed;right:18px;top:12px;color:#ff5cff;text-shadow:0 0 10px rgba(255,92,255,0.25);z-index:4;font-size:13px}
+  a.link{color:#0ff;text-decoration:none}
+</style>
+</head>
+<body>
+<div id="ui">SCORE: <span id="score">0</span></div>
+<div id="hint">WASD veya oklar — Sol tık ateş — <span style="opacity:0.9">Neon demo</span></div>
+<canvas id="game"></canvas>
+
+<!-- PIXI.js and filters from CDN -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pixi.js/7.2.4/pixi.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pixi-filters/4.1.2/pixi-filters.min.js"></script>
+
+<script>
+// Neon Abyss — Visual Mini Demo (Pixi.js)
+// Single-file demo. Works offline if pixi CDN is reachable.
+
+const app = new PIXI.Application({
+  view: document.getElementById('game'),
+  resizeTo: window,
+  backgroundAlpha: 0,
+  antialias: true,
+  powerPreference: "high-performance"
+});
+document.body.appendChild(app.view);
+
+// background gradient using a sprite
+const bg = new PIXI.Graphics();
+bg.beginFill(0x030013);
+bg.drawRect(0,0,app.screen.width, app.screen.height);
+bg.endFill();
+const bgTexture = app.renderer.generateTexture(bg);
+const bgSprite = new PIXI.Sprite(bgTexture);
+app.stage.addChild(bgSprite);
+
+// subtle grid
+const grid = new PIXI.Graphics();
+grid.lineStyle(1, 0x0b0a1a, 0.08);
+for(let i=0;i<app.screen.width;i+=40) grid.moveTo(i,0).lineTo(i,app.screen.height);
+for(let j=0;j<app.screen.height;j+=40) grid.moveTo(0,j).lineTo(app.screen.width,j);
+const gridTex = app.renderer.generateTexture(grid);
+const gridSpr = new PIXI.Sprite(gridTex);
+gridSpr.alpha = 0.14;
+app.stage.addChild(gridSpr);
+
+// particle container for effects
+const fx = new PIXI.ParticleContainer(1000, {position:true,rotation:true,scale:true,alpha:true});
+app.stage.addChild(fx);
+
+// glow filters
+const glow = new PIXI.filters.GlowFilter({distance:20, outerStrength:1.8, innerStrength:0.8, color:0x00fff6});
+const pinkGlow = new PIXI.filters.GlowFilter({distance:28, outerStrength:1.6, innerStrength:0.6, color:0xff5cff});
+
+// player
+const player = new PIXI.Container();
+player.x = app.screen.width/2;
+player.y = app.screen.height/2;
+app.stage.addChild(player);
+
+// player core
+const core = new PIXI.Graphics();
+core.beginFill(0x00fff6);
+core.drawCircle(0,0,12);
+core.endFill();
+core.filters = [glow];
+player.addChild(core);
+
+// player ring
+const ring = new PIXI.Graphics();
+ring.lineStyle(2, 0x00fff6, 0.28);
+ring.drawCircle(0,0,28);
+player.addChild(ring);
+
+// muzzle flash container
+const muzzle = new PIXI.Container();
+player.addChild(muzzle);
+
+// controls
+const keys = {};
+window.addEventListener('keydown', e=> keys[e.code]=true);
+window.addEventListener('keyup', e=> keys[e.code]=false);
+let mouse = {x:0,y:0,down:false};
+window.addEventListener('mousemove', e=> {mouse.x = e.clientX; mouse.y = e.clientY;});
+window.addEventListener('mousedown', e=> {mouse.down=true;});
+window.addEventListener('mouseup', e=> {mouse.down=false;});
+
+// bullets
+const bullets = [];
+function spawnBullet(x,y,dx,dy,color=0x00fff6){
+  const g = new PIXI.Graphics();
+  g.beginFill(color);
+  g.drawRect(-2,-6,4,12);
+  g.endFill();
+  g.x = x; g.y = y;
+  g.rotation = Math.atan2(dy,dx) + Math.PI/2;
+  g.vx = dx; g.vy = dy;
+  g.alpha = 0.95;
+  g.scale.set(1,1.3);
+  g.filters = [new PIXI.filters.GlowFilter({distance:16, outerStrength:1.6, color:color})];
+  app.stage.addChild(g);
+  bullets.push(g);
+}
+
+// enemies
+const enemies = [];
+function spawnEnemy(){
+  const c = new PIXI.Container();
+  const core = new PIXI.Graphics();
+  core.beginFill(0xff5cff);
+  core.drawCircle(0,0,14);
+  core.endFill();
+  core.filters = [pinkGlow];
+  c.addChild(core);
+  // eyes
+  const eye = new PIXI.Graphics();
+  eye.beginFill(0xffffff);
+  eye.drawRect(-4,-3,8,6);
+  eye.endFill();
+  eye.x = 0; eye.y = -2;
+  c.addChild(eye);
+  c.x = Math.random()*app.screen.width;
+  c.y = -40;
+  c.vx = (Math.random()-0.5)*0.6;
+  c.vy = 1.2 + Math.random()*1.6;
+  c.hp = 2 + Math.floor(Math.random()*3);
+  app.stage.addChild(c);
+  enemies.push(c);
+}
+
+// particles for explosion
+function explode(x,y,color=0xff5cff){
+  for(let i=0;i<18;i++){
+    const p = new PIXI.Graphics();
+    p.beginFill(color);
+    p.drawCircle(0,0,2+Math.random()*3);
+    p.endFill();
+    p.x = x; p.y = y;
+    p.vx = (Math.random()-0.5)*6;
+    p.vy = (Math.random()-0.5)*6;
+    p.alpha = 1;
+    p.lifetime = 40 + Math.random()*30;
+    p.scaleSpeed = 0.98 + Math.random()*0.02;
+    fx.addChild(p);
+    p.update = function(){ this.x += this.vx; this.y += this.vy; this.alpha *= 0.96; this.lifetime--; if(this.lifetime<0){ try{fx.removeChild(this)}catch(e){} } }
+  }
+}
+
+// score
+let score = 0;
+const scoreTxt = document.getElementById('score');
+function addScore(v){ score += v; scoreTxt.textContent = score; scoreTxt.style.transform = 'scale(1.08)'; setTimeout(()=>scoreTxt.style.transform = 'scale(1)',90);}
+
+// spawn loop
+let spawnTimer = 0;
+app.ticker.add((dt)=>{
+  // background resize
+  bgSprite.width = app.screen.width; bgSprite.height = app.screen.height;
+  gridSpr.width = app.screen.width; gridSpr.height = app.screen.height;
+  // player movement
+  let mvx=0,mvy=0,spd=3.2;
+  if(keys['ArrowUp']||keys['KeyW']) mvy = -1;
+  if(keys['ArrowDown']||keys['KeyS']) mvy = 1;
+  if(keys['ArrowLeft']||keys['KeyA']) mvx = -1;
+  if(keys['ArrowRight']||keys['KeyD']) mvx = 1;
+  if(mvx||mvy){ const len = Math.hypot(mvx,mvy); player.x += mvx/len*spd*dt; player.y += mvy/len*spd*dt; }
+  // clamp
+  player.x = Math.max(40, Math.min(app.screen.width-40, player.x));
+  player.y = Math.max(40, Math.min(app.screen.height-40, player.y));
+  // face to mouse
+  const angle = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+  player.rotation = angle + Math.PI/2;
+  // shooting
+  if(mouse.down && app.ticker.lastTime % 10 < 6){
+    const speed = 8.6;
+    const dx = Math.cos(angle)*speed;
+    const dy = Math.sin(angle)*speed;
+    spawnBullet(player.x + Math.cos(angle)*20, player.y + Math.sin(angle)*20, dx, dy);
+    // muzzle
+    const ms = new PIXI.Graphics();
+    ms.beginFill(0xfffb86);
+    ms.drawCircle(0,0,6);
+    ms.endFill();
+    ms.x = player.x + Math.cos(angle)*22; ms.y = player.y + Math.sin(angle)*22;
+    ms.alpha = 0.85; ms.scale.set(0.6);
+    app.stage.addChild(ms);
+    setTimeout(()=>{ try{app.stage.removeChild(ms)}catch(e){} },80);
+  }
+  // bullets update
+  for(let i=bullets.length-1;i>=0;i--){
+    const b = bullets[i];
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    b.alpha *= 0.998;
+    if(b.x < -30 || b.x > app.screen.width+30 || b.y < -30 || b.y > app.screen.height+30){ try{app.stage.removeChild(b)}catch(e){}; bullets.splice(i,1); continue; }
+  }
+  // enemies update
+  spawnTimer += dt;
+  if(spawnTimer > 20){ spawnTimer = 0; spawnEnemy(); }
+  // random spawn chance
+  if(Math.random() < 0.03) spawnEnemy();
+  for(let i=enemies.length-1;i>=0;i--){
+    const e = enemies[i];
+    e.x += e.vx * dt;
+    e.y += e.vy * dt;
+    // collide with bullets
+    for(let j=bullets.length-1;j>=0;j--){
+      const b = bullets[j];
+      const dx = e.x - b.x, dy = e.y - b.y;
+      if(Math.hypot(dx,dy) < 16){
+        // hit
+        try{app.stage.removeChild(b)}catch(e){}; bullets.splice(j,1);
+        e.hp -= 1;
+        explode(b.x,b.y,0xff5cff);
+        if(e.hp <= 0){
+          try{app.stage.removeChild(e)}catch(e){}; enemies.splice(i,1);
+          addScore(25);
+          explode(e.x,e.y,0x00fff6);
+        } else {
+          addScore(6);
+        }
+        break;
+      }
+    }
+    // enemy reach bottom
+    if(e.y > app.screen.height+40){ try{app.stage.removeChild(e)}catch(e){}; enemies.splice(i,1); addScore(-10); }
+  }
+  // particles update
+  for(let i=fx.children.length-1;i>=0;i--){
+    const p = fx.children[i];
+    if(p.update) p.update();
+  }
+});
+</script>
+</body>
+</html>
